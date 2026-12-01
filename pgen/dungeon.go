@@ -544,22 +544,62 @@ type GridLayout struct {
 	topoIdx   int
 	topoMoved map[string]bool
 	tolerance int
+
+	maxHallway int                 // If above 0, a move can't stretch a hallway past this many tiles
+	neighbors  map[string][]string // Every node's parents and children
 }
 
-func NewGridLayout(rng *rand.Rand, dag *RoomDag, place map[string]RoomPlacement, start string, tolerance int) *GridLayout {
+// maxHallway caps the tiles between two connected rooms (0 = no cap). Hallways that start out longer can still shrink
+func NewGridLayout(rng *rand.Rand, dag *RoomDag, place map[string]RoomPlacement, start string, tolerance int, maxHallway int) *GridLayout {
 	queue := ds.NewQueue[string](len(place)) // TODO: dynamically resized
 	queue.Add(start)
+
+	nodeList := dag.TopologicalSort(start)
+	neighbors := make(map[string][]string, len(nodeList))
+	for _, n := range nodeList {
+		for _, child := range dag.Edges[n] {
+			neighbors[n] = append(neighbors[n], child)
+			neighbors[child] = append(neighbors[child], n)
+		}
+	}
 
 	return &GridLayout{
 		rng:      rng,
 		queue:    queue,
 		dag:      dag,
 		place:    place,
-		nodeList: dag.TopologicalSort(start),
+		nodeList: nodeList,
 
 		topoMoved: make(map[string]bool),
 		tolerance: tolerance,
+
+		maxHallway: maxHallway,
+		neighbors:  neighbors,
 	}
+}
+
+// Returns the number of tiles a hallway crosses between two rects (the x and y gaps added, 0 when they touch)
+func RectGap(a, b tile.Rect) int {
+	gapX := max(0, a.Min.X-b.Max.X, b.Min.X-a.Max.X)
+	gapY := max(0, a.Min.Y-b.Max.Y, b.Min.Y-a.Max.Y)
+	return gapX + gapY
+}
+
+// Returns true if moving the node off of oldRect stretched one of its hallways past the max
+func (l *GridLayout) StretchedHallway(node string, oldRect tile.Rect) bool {
+	if l.maxHallway <= 0 {
+		return false
+	}
+
+	newRect := l.place[node].Rect
+	for _, n := range l.neighbors[node] {
+		other := l.place[n].Rect
+		gap := RectGap(newRect, other)
+		if gap > l.maxHallway && gap > RectGap(oldRect, other) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *GridLayout) LayoutGrid(roomPos map[string]tile.TilePosition) {
@@ -634,11 +674,12 @@ func (l *GridLayout) IterateGravity() bool {
 				panic("AAA")
 			}
 
+			origRect := p.Rect
 			origCenter := p.Rect.Center()
 			p.Rect = l.MoveTowards(p.Rect, origCenter, 1)
 			l.place[child] = p
 
-			if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) {
+			if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
 				// If constraints are violated, then change it back
 				p.Rect = p.Rect.WithCenter(origCenter)
 				l.place[child] = p
@@ -749,6 +790,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 
 			// Move x direction
 			{
+				origRect := p.Rect
 				origCenter = p.Rect.Center()
 				relCenter := origCenter.Sub(parent.Rect.Center()) // Relative to parent
 				relCenter.Y = 0
@@ -756,7 +798,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 				// p.Rect = p.Rect.Moved(parentMove)
 				l.place[child] = p
 				// if HasRectIntersections(l.place, child) || AnyEdgesIntersect(l.dag, l.place) {
-				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) {
+				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
 					p.Rect = p.Rect.WithCenter(origCenter)
 					l.place[child] = p
 					movedAmount[child] = tile.TilePosition{}
@@ -768,6 +810,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 
 			// Move y direction
 			{
+				origRect := p.Rect
 				origCenter = p.Rect.Center()
 				relCenter := origCenter.Sub(parent.Rect.Center()) // Relative to parent
 				relCenter.X = 0
@@ -775,7 +818,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 				// p.Rect = p.Rect.Moved(parentMove)
 				l.place[child] = p
 				// if HasRectIntersections(l.place, child) || AnyEdgesIntersect(l.dag, l.place) {
-				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) {
+				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
 					p.Rect = p.Rect.WithCenter(origCenter)
 					l.place[child] = p
 					movedAmount[child] = tile.TilePosition{}
