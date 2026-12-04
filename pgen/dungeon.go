@@ -430,6 +430,7 @@ func CalculateRoomDepths(dag *RoomDag, placements map[string]RoomPlacement, star
 type RoomPlacement struct {
 	// MapDef *MapDefinition // TODO: generic
 	Rect    tile.Rect
+	Gap     int // The fewest tiles GridLayout keeps between this room and its parents. It also raises the max hallway for those hallways to fit
 	GoalGap float64
 	Static  bool
 	Repel   float64
@@ -585,17 +586,32 @@ func RectGap(a, b tile.Rect) int {
 	return gapX + gapY
 }
 
-// Returns true if moving the node off of oldRect stretched one of its hallways past the max
-func (l *GridLayout) StretchedHallway(node string, oldRect tile.Rect) bool {
-	if l.maxHallway <= 0 {
-		return false
+// Returns the fewest tiles the hallway between two connected rooms must cross: the Gap of whichever room is the child
+func (l *GridLayout) hallwayGap(a, b string) int {
+	gap := 0
+	if l.dag.HasEdge(a, b) {
+		gap = max(gap, l.place[b].Gap)
 	}
+	if l.dag.HasEdge(b, a) {
+		gap = max(gap, l.place[a].Gap)
+	}
+	return gap
+}
 
+// Returns true if moving the node off of oldRect stretched one of its hallways past the max, or squeezed one below its gap
+// Note: Only a move that makes a hallway worse is refused, so a room that starts out past either limit can still move back toward it
+func (l *GridLayout) MisfitHallway(node string, oldRect tile.Rect) bool {
 	newRect := l.place[node].Rect
 	for _, n := range l.neighbors[node] {
 		other := l.place[n].Rect
 		gap := RectGap(newRect, other)
-		if gap > l.maxHallway && gap > RectGap(oldRect, other) {
+		oldGap := RectGap(oldRect, other)
+		minGap := l.hallwayGap(node, n)
+
+		if gap < minGap && gap < oldGap {
+			return true
+		}
+		if l.maxHallway > 0 && gap > max(l.maxHallway, minGap) && gap > oldGap {
 			return true
 		}
 	}
@@ -679,7 +695,7 @@ func (l *GridLayout) IterateGravity() bool {
 			p.Rect = l.MoveTowards(p.Rect, origCenter, 1)
 			l.place[child] = p
 
-			if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
+			if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.MisfitHallway(child, origRect) {
 				// If constraints are violated, then change it back
 				p.Rect = p.Rect.WithCenter(origCenter)
 				l.place[child] = p
@@ -798,7 +814,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 				// p.Rect = p.Rect.Moved(parentMove)
 				l.place[child] = p
 				// if HasRectIntersections(l.place, child) || AnyEdgesIntersect(l.dag, l.place) {
-				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
+				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.MisfitHallway(child, origRect) {
 					p.Rect = p.Rect.WithCenter(origCenter)
 					l.place[child] = p
 					movedAmount[child] = tile.TilePosition{}
@@ -818,7 +834,7 @@ func (l *GridLayout) IterateTowardsParent() bool {
 				// p.Rect = p.Rect.Moved(parentMove)
 				l.place[child] = p
 				// if HasRectIntersections(l.place, child) || AnyEdgesIntersect(l.dag, l.place) {
-				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.StretchedHallway(child, origRect) {
+				if HasRectIntersections(l.place, child) || !l.AllEdgesAxisAligned(l.tolerance) || l.MisfitHallway(child, origRect) {
 					p.Rect = p.Rect.WithCenter(origCenter)
 					l.place[child] = p
 					movedAmount[child] = tile.TilePosition{}
