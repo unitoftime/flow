@@ -152,6 +152,13 @@ func (c *Channel) Play2(src *Source, volume float64) {
 // Pitch: 2 == One octave up (and twice as fast)
 // Pitch: 0.5 == One octave down (and half as fast)
 func (c *Channel) PlayPitched(src *Source, volume, pitch float64) {
+	c.PlayCounted(src, volume, pitch, nil)
+}
+
+// Same as PlayPitched, and also keeps count of the copies playing in playing: it goes up
+// when the sound is started and back down when it finishes. That lets a caller limit how
+// many copies of one sound overlap. playing can be nil
+func (c *Channel) PlayCounted(src *Source, volume, pitch float64, playing *atomic.Int32) {
 	if c == nil {
 		return
 	}
@@ -166,10 +173,18 @@ func (c *Channel) PlayPitched(src *Source, volume, pitch float64) {
 		pitch = 1
 	}
 
+	// Note: Counted up right away rather than in the goroutine, so a sound started on the same frame already sees it
+	if playing != nil {
+		playing.Add(1)
+	}
+
 	// TODO: You need to pass these via a channel/queue to execute on some other thread. The speaker locks for miliseconds at a time
 	go func() {
 		streamer, err := src.Streamer()
 		if err != nil {
+			if playing != nil {
+				playing.Add(-1)
+			}
 			return
 		} // TODO: Snuffed error message
 
@@ -177,6 +192,9 @@ func (c *Channel) PlayPitched(src *Source, volume, pitch float64) {
 		if pitch != 1 {
 			// Note: Quality 3 is the recommended range for on-the-fly resampling
 			pitched = beep.ResampleRatio(3, pitch, streamer)
+		}
+		if playing != nil {
+			pitched = beep.Seq(pitched, beep.Callback(func() { playing.Add(-1) }))
 		}
 
 		// The effect applies Base^Volume, so convert the caller's linear gain
