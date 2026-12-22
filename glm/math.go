@@ -217,10 +217,24 @@ func (a Box) Union(b Box) Box {
 }
 
 // TODO: This is the wrong input matrix type
+// Returns the smallest box that holds every corner of the box after it's transformed. For a rotated box, that is larger than the box itself
+// Note: Each axis of the box moves the corners independently, so taking the low and high end of each one gives the bounds without transforming all 8 corners
 func (b Box) Apply(mat Mat4) Box {
+	xx1, xx2 := minMax(mat[i4_0_0]*b.Min.X, mat[i4_0_0]*b.Max.X)
+	xy1, xy2 := minMax(mat[i4_1_0]*b.Min.Y, mat[i4_1_0]*b.Max.Y)
+	xz1, xz2 := minMax(mat[i4_2_0]*b.Min.Z, mat[i4_2_0]*b.Max.Z)
+
+	yx1, yx2 := minMax(mat[i4_0_1]*b.Min.X, mat[i4_0_1]*b.Max.X)
+	yy1, yy2 := minMax(mat[i4_1_1]*b.Min.Y, mat[i4_1_1]*b.Max.Y)
+	yz1, yz2 := minMax(mat[i4_2_1]*b.Min.Z, mat[i4_2_1]*b.Max.Z)
+
+	zx1, zx2 := minMax(mat[i4_0_2]*b.Min.X, mat[i4_0_2]*b.Max.X)
+	zy1, zy2 := minMax(mat[i4_1_2]*b.Min.Y, mat[i4_1_2]*b.Max.Y)
+	zz1, zz2 := minMax(mat[i4_2_2]*b.Min.Z, mat[i4_2_2]*b.Max.Z)
+
 	return Box{
-		Min: mat.Apply(b.Min),
-		Max: mat.Apply(b.Max),
+		Min: Vec3{xx1 + xy1 + xz1 + mat[i4_3_0], yx1 + yy1 + yz1 + mat[i4_3_1], zx1 + zy1 + zz1 + mat[i4_3_2]},
+		Max: Vec3{xx2 + xy2 + xz2 + mat[i4_3_0], yx2 + yy2 + yz2 + mat[i4_3_1], zx2 + zy2 + zz2 + mat[i4_3_2]},
 	}
 }
 
